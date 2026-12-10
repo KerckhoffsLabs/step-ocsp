@@ -1,0 +1,34 @@
+# step-ocsp configuration. Unknown keys are an error.
+server:
+  listen: ":8080"          # OCSP: POST /ocsp, GET /ocsp/{base64}
+  health_listen: ":8081"   # /healthz and /readyz
+  shutdown_delay: 10s      # on SIGTERM, /readyz fails this long (0s-60s) before the listeners close
+
+database:                  # step-ca's PostgreSQL database, read-only
+  host: postgres.example.internal
+  port: 5432
+  name: stepca
+  user: stepocsp
+  # password: set STEP_OCSP_DB_PASSWORD or STEP_OCSP_DB_PASSWORD_FILE instead
+  # password_file: /run/secrets/db-password
+  sslmode: require         # encrypts only. In production use verify-full with sslrootcert:
+  # sslmode: verify-full
+  # sslrootcert: /etc/step-ocsp/rds-global-bundle.pem   # https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem
+  max_conns: 4             # pool size, 1-100
+  query_timeout: 2s
+
+signer:                    # the responder's private key lives in the KMS
+  kms: "awskms:region=eu-west-1"      # required; or "softkms:" with key: "softkms:path=/path/key.pem" (tests only)
+  key: "awskms:key-id=00000000-0000-0000-0000-000000000000"
+
+certificates:              # PEM files
+  responder: /etc/step-ocsp/responder.crt   # EKU OCSPSigning, signed by the issuer, key = signer.key
+  issuer: /etc/step-ocsp/intermediate.crt
+
+response:
+  validity: 15m            # between 1m and 24h; renew the responder certificate more than this before it expires
+
+logging:
+  output: stdout          # stdout, stderr, or a file path
+  format: json            # json or text
+  level: info             # debug, info, warn or error
