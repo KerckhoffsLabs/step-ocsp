@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Setup Go
+        uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod  # keep the toolchain in sync with the module
+
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v9.3.0
+        with:
+          version: v2.15.0  # golangci-lint-action v9 requires golangci-lint v2.x; config in .golangci.yml
+
+  build-and-test:
+    runs-on: ubuntu-latest
+    # The store tests run against a real PostgreSQL; they skip without the URL.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      STEP_OCSP_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Setup Go
+        uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Build
+        run: go build ./...
+
+      # -vet=all runs the standard vet checks as part of the same pass.
+      - name: Test
+        run: go test -race -vet=all ./...
+
+  # A real PKI made with the step CLI, step-ca's tables in a PostgreSQL container,
+  # the responder with a software KMS, and openssl as the client. The step CLI is
+  # downloaded from its official release and checked against the sha256 hash
+  # pinned here (from the release's checksums.txt). docker, openssl, python3 and
+  # curl are preinstalled on the runner.
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      STEP_CLI_VERSION: 0.31.0
+      STEP_CLI_SHA256: 2bc654b26ca467848edb764620d6f17febea9d7d3629368b76dd20ce40c6ef32
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install step CLI
+        run: |
+          set -euo pipefail
+          dl="$(mktemp -d)"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$dl/step.tar.gz" \
+            "https://github.com/smallstep/cli/releases/download/v${STEP_CLI_VERSION}/step_linux_amd64.tar.gz"
+          echo "${STEP_CLI_SHA256}  $dl/step.tar.gz" | sha256sum --check --strict --quiet
+          tar -xzf "$dl/step.tar.gz" -C "$dl" step_linux_amd64/bin/step
+          mkdir -p "$RUNNER_TEMP/bin"
+          install -m 0755 "$dl/step_linux_amd64/bin/step" "$RUNNER_TEMP/bin/step"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: End-to-end test
+        run: bash test/e2e/run.sh
