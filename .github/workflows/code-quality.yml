@@ -54,7 +54,7 @@ jobs:
       # is independent of the Sonar import.
       - name: Upload coverage
         if: github.event_name == 'push'
-        uses: codecov/codecov-action@v7.1.1
+        uses: codecov/codecov-action@v7.2.0
         with:
           files: ./coverage.out
           fail_ci_if_error: true
